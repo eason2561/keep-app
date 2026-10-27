@@ -304,6 +304,9 @@ dialog::backdrop { background: rgba(32, 33, 36, 0.6); }
 .item-text { padding: 5px 0; font-size: 18px; line-height: 1.45; }
 .item-links:empty { display: none; }
 .item-link { display: block; padding: 0 0 6px; font-size: 15px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.note-link { font-weight: 500; }
+.note-link.missing { color: var(--muted); font-weight: normal; text-decoration: underline dotted; }
+.body-links { padding: 0 16px; }
 .item.checked .item-text { text-decoration: line-through; color: var(--muted); }
 .item-del { width: 32px; height: 32px; visibility: hidden; }
 .item:hover .item-del, .item:focus-within .item-del { visibility: visible; }

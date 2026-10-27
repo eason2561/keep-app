@@ -152,4 +152,25 @@ export function matches(note, query) {
   return q.split(/\s+/).every((w) => hay.includes(w));
 }
 
+// Links to other notes: [[Title]] (or [[note id]]) anywhere in a note's text.
+export const NOTE_LINK_RE = /\[\[([^[\]\n]+)\]\]/g;
+
+export function noteRefs(text) {
+  return [...String(text ?? "").matchAll(NOTE_LINK_RE)].map((m) => m[1].trim()).filter(Boolean);
+}
+
+// The note a [[ref]] points to: an exact id first, else a title match ignoring case, preferring
+// notes not archived, then the most recently edited. Trashed notes never match.
+export function findLinked(notes, ref) {
+  const key = String(ref ?? "").trim();
+  const live = [...notes].filter((n) => !n.trashed);
+  const byId = live.find((n) => n.id === key);
+  if (byId) return byId;
+  const want = key.toLowerCase();
+  return live
+    .filter((n) => (n.title || "").trim().toLowerCase() === want)
+    .sort((a, b) => Number(Boolean(a.archived)) - Number(Boolean(b.archived))
+      || (b.updated || b.created || "").localeCompare(a.updated || a.created || ""))[0] || null;
+}
+
 export const nowIso = () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");

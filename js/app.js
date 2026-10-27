@@ -4,10 +4,10 @@ import * as gh from "./github.js";
 import * as store from "./store.js";
 import { icon } from "./icons.js";
 import {
-  blankNote, isEmpty, toChecklist, toText, matches, nowIso, newId, pathFor,
+  blankNote, isEmpty, toChecklist, toText, matches, nowIso, newId, pathFor, NOTE_LINK_RE, noteRefs, findLinked,
 } from "./notes.js";
 
-export const APP_VERSION = "keep-v6"; // keep in step with VERSION in sw.js
+export const APP_VERSION = "keep-v7"; // keep in step with VERSION in sw.js
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -42,13 +42,25 @@ function h(html) {
 
 const URL_RE = /\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/g;
 
-function linkify(text) {
-  return esc(text).replace(URL_RE, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`);
+// [[Title]] → a link that opens that note in the app, shown with the note's current title.
+function noteLink(ref, cls = "") {
+  const n = findLinked(store.notes.values(), ref);
+  return n
+    ? `<a class="note-link ${cls}" href="#/note/${esc(n.id)}" data-note="${esc(n.id)}">${esc(n.title || ref)}</a>`
+    : `<span class="note-link missing ${cls}" title="No note called &quot;${esc(ref)}&quot;">${esc(ref)}</span>`;
 }
 
-// Tappable links under a checklist item in the editor (its text is a textarea, so links in it can't be tapped).
+function linkify(text) {
+  return String(text ?? "").split(NOTE_LINK_RE).map((part, i) => (i % 2
+    ? noteLink(part.trim())
+    : esc(part).replace(URL_RE, (u) => `<a href="${u}" target="_blank" rel="noopener">${u}</a>`))).join("");
+}
+
+// Tappable links under a checklist item or note body in the editor (its text is a textarea, so links in it can't be tapped).
 function itemLinks(text) {
-  return (esc(text).match(URL_RE) || []).map((u) => `<a class="item-link" href="${u}" target="_blank" rel="noopener">${u}</a>`).join("");
+  const notes = noteRefs(text).map((ref) => noteLink(ref, "item-link"));
+  const urls = (esc(text).match(URL_RE) || []).map((u) => `<a class="item-link" href="${u}" target="_blank" rel="noopener">${u}</a>`);
+  return [...notes, ...urls].join("");
 }
 
 function fmtEdited(iso) {
@@ -78,6 +90,7 @@ const byEdited = (a, b) => (b.updated || b.created || "").localeCompare(a.update
 function route() {
   const hash = decodeURIComponent(location.hash.replace(/^#\/?/, ""));
   if (hash.startsWith("label/")) return { kind: "label", label: hash.slice(6) };
+  if (hash.startsWith("note/")) return { kind: "note", id: hash.slice(5) };
   if (["archive", "trash", "settings"].includes(hash)) return { kind: hash };
   return { kind: "notes" };
 }
@@ -207,6 +220,17 @@ async function copyNote(note) {
   toast("Note copied");
 }
 
+// For pasting into another note, which shows it as a link to this one.
+async function copyLink(note) {
+  const text = note.title.trim() ? `[[${note.title.trim()}]]` : `[[${note.id}]]`;
+  try {
+    await navigator.clipboard.writeText(text);
+    toast(`Copied ${text}`);
+  } catch {
+    toast(`Couldn't copy; type ${text}`);
+  }
+}
+
 function noteMenuItems(note, after = () => {}) {
   if (note.trashed) {
     return [
@@ -217,6 +241,7 @@ function noteMenuItems(note, after = () => {}) {
   return [
     { label: "Delete note", run: async () => { await trash(note); after(true); } },
     { label: "Make a copy", run: () => copyNote(note) },
+    { label: "Copy link", run: () => copyLink(note) },
     {
       label: note.type === "checklist" ? "Hide checkboxes" : "Show checkboxes",
       run: async () => { await update(note, note.type === "checklist" ? toText(note) : toChecklist(note)); after(); },
@@ -274,7 +299,28 @@ function render() {
   const view = $("#view");
   if (r.kind === "settings") return renderSettings(view);
   if (!gh.isConfigured() && !store.notes.size) return renderWelcome(view);
+  if (r.kind === "note") return openNoteLinkUrl(view, r.id);
   renderNotes(view, r);
+}
+
+// A link to …/#/note/<id> from outside the app: show the notes, then open that note. Before the
+// first sync the note may not be on this device yet, so wait for it.
+function openNoteLinkUrl(view, id) {
+  renderNotes(view, { kind: "notes" });
+  const n = store.notes.get(id);
+  if (!n && !lastRefresh) return;
+  history.replaceState(history.state, "", "#/");
+  if (n) openLinked(id);
+  else toast("That note isn't here any more");
+}
+
+async function openLinked(id) {
+  if (ed?.note.id === id) return;
+  const replaceHistory = Boolean(ed);
+  if (ed) await closeEditor({ fromHistory: true }); // reuse the open editor's history entry
+  const n = store.notes.get(id);
+  if (!n || n.trashed) return toast("That note isn't here any more");
+  openEditor(n, { replaceHistory });
 }
 
 function renderWelcome(view) {
@@ -483,7 +529,7 @@ function editLabels() {
 // ---------- editor ----------
 let ed = null; // {note, isNew, dlg, saveTimer}
 
-function openEditor(note, { isNew = false, pickImage = false } = {}) {
+function openEditor(note, { isNew = false, pickImage = false, replaceHistory = false } = {}) {
   if (ed) closeEditor();
   const dlg = $("#editor");
   ed = { note: structuredClone(note), isNew, dlg, saveTimer: null, opening: true };
@@ -491,7 +537,8 @@ function openEditor(note, { isNew = false, pickImage = false } = {}) {
   drawEditor();
   dlg.showModal();
   $$("textarea", dlg).forEach(autosize); // sizes are only known once the dialog is visible
-  history.pushState({ editor: true }, "");
+  if (replaceHistory) history.replaceState({ editor: true }, "");
+  else history.pushState({ editor: true }, "");
   if (isNew) $(".ed-title", dlg)?.focus();
   if (pickImage) $("#ed-file", dlg)?.click();
 }
@@ -548,7 +595,8 @@ function drawEditor() {
         <textarea class="ed-title" rows="1" placeholder="Title" aria-label="Title" ${t ? "readonly" : ""}>${esc(note.title)}</textarea>
         ${t ? "" : `<button type="button" class="icon-btn pin${note.pinned ? " on" : ""}" data-act="pin" title="${note.pinned ? "Unpin" : "Pin"} note" aria-label="${note.pinned ? "Unpin" : "Pin"} note">${icon(note.pinned ? "pinned" : "pin")}</button>`}
       </div>
-      ${note.type === "checklist" ? `<div class="ed-list"></div>` : `<textarea class="ed-body" placeholder="Take a note…" aria-label="Note" ${t ? "readonly" : ""}>${esc(note.body)}</textarea>`}
+      ${note.type === "checklist" ? `<div class="ed-list"></div>` : `<textarea class="ed-body" placeholder="Take a note…" aria-label="Note" ${t ? "readonly" : ""}>${esc(note.body)}</textarea>
+        <div class="item-links body-links">${itemLinks(note.body)}</div>`}
       <div class="chips ed-chips">${editorChips(note)}</div>
       <div class="ed-edited">${note.updated ? `Edited ${esc(fmtEdited(note.updated))}` : ""}</div>
     </div>
@@ -577,7 +625,12 @@ function drawEditor() {
   const body = $(".ed-body", dlg);
   if (body) {
     autosize(body);
-    body.addEventListener("input", () => { note.body = body.value; autosize(body); editorChanged(); });
+    body.addEventListener("input", () => {
+      note.body = body.value;
+      autosize(body);
+      $(".body-links", dlg).innerHTML = itemLinks(body.value);
+      editorChanged();
+    });
   }
   if (note.type === "checklist") drawChecklist();
   dlg.onclick = editorClick;
@@ -677,6 +730,7 @@ function editorMenuItems() {
         await copyNote(note);
       },
     },
+    { label: "Copy link", run: () => copyLink(note) },
     {
       label: note.type === "checklist" ? "Hide checkboxes" : "Show checkboxes",
       run: () => {
@@ -978,6 +1032,12 @@ function wire() {
     document.body.classList.remove("searching");
     render();
   };
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest("a.note-link[data-note]");
+    if (!a) return;
+    e.preventDefault();
+    openLinked(a.dataset.note);
+  });
   window.addEventListener("hashchange", () => {
     if (ed) closeEditor({ fromHistory: true });
     render();
