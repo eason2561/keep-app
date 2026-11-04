@@ -7,7 +7,7 @@ import {
   blankNote, isEmpty, toChecklist, toText, matches, nowIso, newId, pathFor, NOTE_LINK_RE, noteRefs, findLinked,
 } from "./notes.js";
 
-export const APP_VERSION = "keep-v7"; // keep in step with VERSION in sw.js
+export const APP_VERSION = "keep-v8"; // keep in step with VERSION in sw.js
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -880,6 +880,38 @@ function drawChecklist(focus) {
       editorChanged();
       return drawChecklist();
     }
+  };
+  // Phones have no Tab key: swipe an item right to make it a sub-item, left to undo.
+  let swipe = null;
+  const resetSwipe = () => {
+    if (swipe) swipe.el.style.transform = "";
+    swipe = null;
+  };
+  wrap.ontouchstart = (e) => {
+    const el = e.target.closest(".item[data-i]");
+    swipe = !t && el && e.touches.length === 1 ? { el, i: +el.dataset.i, x: e.touches[0].clientX, y: e.touches[0].clientY } : null;
+  };
+  wrap.ontouchmove = (e) => {
+    if (!swipe) return;
+    const dx = e.touches[0].clientX - swipe.x;
+    const dy = e.touches[0].clientY - swipe.y;
+    if (Math.abs(dy) > 30) return resetSwipe();
+    if (Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(dy)) swipe.el.style.transform = `translateX(${Math.max(-40, Math.min(40, dx))}px)`;
+  };
+  wrap.ontouchcancel = resetSwipe;
+  wrap.ontouchend = (e) => {
+    if (!swipe) return;
+    const dx = e.changedTouches[0].clientX - swipe.x;
+    const dy = e.changedTouches[0].clientY - swipe.y;
+    const { i } = swipe;
+    resetSwipe();
+    if (Math.abs(dx) < 50 || Math.abs(dy) > 30) return;
+    const it = note.items[i];
+    const indent = dx > 0 && findPrev(i, it.checked) >= 0 ? 1 : 0;
+    if (indent === it.indent) return;
+    it.indent = indent;
+    editorChanged();
+    drawChecklist();
   };
 }
 
