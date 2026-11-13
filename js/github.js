@@ -1,5 +1,7 @@
 // Minimal GitHub client. Notes live in your private repo; this page only talks to
-// api.github.com with the token saved in Settings (stored in this browser only).
+// api.github.com with the token saved in Settings (stored in this browser only, and shared
+// with Fitness Log and Money through shared-auth.js).
+import { resolveToken } from "./shared-auth.js";
 
 const API = "https://api.github.com";
 const SETTINGS_KEY = "keep:settings";
@@ -13,16 +15,24 @@ export class GitHubError extends Error {
   }
 }
 
-export function loadSettings() {
+function stored() {
   try {
-    return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}") };
+    return JSON.parse(localStorage.getItem(SETTINGS_KEY) || "{}");
   } catch {
-    return { ...DEFAULTS };
+    return {};
   }
 }
 
-export function saveSettings(s) {
-  localStorage.setItem(SETTINGS_KEY, JSON.stringify(s));
+export function loadSettings() {
+  const s = { ...DEFAULTS, ...stored() };
+  return { ...s, token: resolveToken(s.token) };
+}
+
+// The token itself is saved with shared-auth.js. A token this app saved before that is kept
+// until it's replaced, unless dropLegacyToken.
+export function saveSettings({ token, ...rest }, { dropLegacyToken = false } = {}) {
+  const legacy = dropLegacyToken ? "" : stored().token;
+  localStorage.setItem(SETTINGS_KEY, JSON.stringify({ ...rest, ...(legacy ? { token: legacy } : {}) }));
 }
 
 export function isConfigured(s = loadSettings()) {

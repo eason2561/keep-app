@@ -1,13 +1,14 @@
 // Keep: a Google Keep–style notes app whose notes are Markdown files in your GitHub repo.
 
 import * as gh from "./github.js";
+import * as auth from "./shared-auth.js";
 import * as store from "./store.js";
 import { icon } from "./icons.js";
 import {
   blankNote, isEmpty, toChecklist, toText, matches, nowIso, newId, pathFor, NOTE_LINK_RE, noteRefs, findLinked,
 } from "./notes.js";
 
-export const APP_VERSION = "keep-v8"; // keep in step with VERSION in sw.js
+export const APP_VERSION = "keep-v9"; // keep in step with VERSION in sw.js
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -297,10 +298,11 @@ function render() {
   $("#layout-btn").innerHTML = icon(ui.layout === "grid" ? "list" : "grid");
   $("#layout-btn").title = ui.layout === "grid" ? "List view" : "Grid view";
   const view = $("#view");
-  if (r.kind === "settings") return renderSettings(view);
-  if (!gh.isConfigured() && !store.notes.size) return renderWelcome(view);
-  if (r.kind === "note") return openNoteLinkUrl(view, r.id);
-  renderNotes(view, r);
+  if (r.kind === "settings") renderSettings(view);
+  else if (!gh.isConfigured() && !store.notes.size) renderWelcome(view);
+  else if (r.kind === "note") openNoteLinkUrl(view, r.id);
+  else renderNotes(view, r);
+  view.insertAdjacentHTML("afterbegin", auth.expiryBanner());
 }
 
 // A link to …/#/note/<id> from outside the app: show the notes, then open that note. Before the
@@ -932,13 +934,13 @@ function renderSettings(view) {
       <h3>GitHub repository</h3>
       <p class="hint">Notes are Markdown files in <code>notes/</code> of this repo. Keep it private.</p>
       <div class="row2">
-        <label>Owner<input name="owner" value="${esc(s.owner)}" autocomplete="off" required></label>
+        <label>Owner<input name="owner" value="${esc(s.owner)}" autocomplete="username" required></label>
         <label>Repository<input name="repo" value="${esc(s.repo)}" autocomplete="off" required></label>
       </div>
       <label>Branch <span class="muted">(blank = default branch)</span><input name="branch" value="${esc(s.branch)}" autocomplete="off"></label>
-      <label>Access token<input name="token" type="password" value="${esc(s.token)}" autocomplete="off" placeholder="github_pat_…"></label>
-      <p class="hint">Create a <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener">fine-grained token</a>
-        for only this repository with <strong>Contents: Read and write</strong>. It is stored only in this browser.</p>
+      <label>Access token<input name="token" type="password" value="${esc(s.token)}" autocomplete="current-password" placeholder="github_pat_…"></label>
+      <label>Token expires <span class="muted">(for a reminder)</span><input name="expires" type="date" value="${esc(auth.loadShared().expires)}"></label>
+      <p class="hint">${auth.TOKEN_HELP} It is stored only in this browser.</p>
       <div class="right"><button class="btn primary" type="submit">Save &amp; test</button></div>
       <p id="settings-msg" class="hint" role="status"></p>
     </form>
@@ -964,10 +966,10 @@ function renderSettings(view) {
   $("#settings-form").onsubmit = async (e) => {
     e.preventDefault();
     const f = new FormData(e.target);
+    auth.saveShared({ token: f.get("token").trim(), expires: f.get("expires") });
     gh.saveSettings({
-      owner: f.get("owner").trim(), repo: f.get("repo").trim(),
-      branch: f.get("branch").trim(), token: f.get("token").trim(),
-    });
+      owner: f.get("owner").trim(), repo: f.get("repo").trim(), branch: f.get("branch").trim(),
+    }, { dropLegacyToken: true });
     const msg = $("#settings-msg");
     msg.textContent = "Testing…";
     try {
