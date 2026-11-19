@@ -8,7 +8,7 @@ import {
   blankNote, isEmpty, toChecklist, toText, matches, nowIso, newId, pathFor, NOTE_LINK_RE, noteRefs, findLinked,
 } from "./notes.js";
 
-export const APP_VERSION = "keep-v9"; // keep in step with VERSION in sw.js
+export const APP_VERSION = "keep-v10"; // keep in step with VERSION in sw.js
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -967,6 +967,7 @@ function renderSettings(view) {
     e.preventDefault();
     const f = new FormData(e.target);
     auth.saveShared({ token: f.get("token").trim(), expires: f.get("expires") });
+    auth.syncExpiry();
     gh.saveSettings({
       owner: f.get("owner").trim(), repo: f.get("repo").trim(), branch: f.get("branch").trim(),
     }, { dropLegacyToken: true });
@@ -1114,6 +1115,7 @@ async function main() {
   wire();
   await store.init();
   render();
+  auth.syncExpiry().then((changed) => { if (changed) render(); });
   await syncNow();
   if ("serviceWorker" in navigator && location.protocol === "https:") {
     navigator.serviceWorker.register("sw.js").catch(() => {});
