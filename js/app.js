@@ -9,7 +9,7 @@ import {
   shareSections, sharePlain, shareHtml, mailtoUrl,
 } from "./notes.js";
 
-export const APP_VERSION = "keep-v13"; // keep in step with VERSION in sw.js
+export const APP_VERSION = "keep-v14"; // keep in step with VERSION in sw.js
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -476,10 +476,17 @@ function composer(r) {
 const masonries = new Set();
 function masonry(notes) {
   const wrap = h(`<div class="masonry"></div>`);
-  wrap._cards = notes.map(card);
+  wrap._notes = notes;
+  wrap._cards = []; // built as they are laid out
   masonries.add(wrap);
   return wrap;
 }
+
+// The first cards are laid out at once (a phone screen shows a handful); the rest follow in
+// batches between frames, so the page appears before a few hundred cards are built and measured.
+const FIRST_CARDS = 24;
+const BATCH_CARDS = 40;
+
 function layoutMasonry(wrap) {
   if (!wrap.isConnected) return masonries.delete(wrap);
   const width = wrap.clientWidth;
@@ -488,21 +495,37 @@ function layoutMasonry(wrap) {
   if (wrap._n === n && wrap.childElementCount) return;
   wrap._n = n;
   wrap.innerHTML = "";
+  const job = (wrap._job = (wrap._job || 0) + 1); // a newer layout of this wrap stops older batches
   const cols = Array.from({ length: n }, () => wrap.appendChild(h(`<div class="col"></div>`)));
-  // Measure every card in one layout pass (all in the first column, which is as wide as the
-  // others), then deal them out by running height. Reading a column's height after each card
-  // forced a fresh layout per card: seconds on a phone with a few hundred notes.
-  cols[0].append(...wrap._cards);
   const gap = parseFloat(getComputedStyle(cols[0]).rowGap) || 0;
-  const sizes = wrap._cards.map((c) => c.offsetHeight);
   const heights = cols.map(() => 0);
-  const dealt = cols.map(() => []);
-  wrap._cards.forEach((c, i) => {
-    const k = heights.indexOf(Math.min(...heights));
-    dealt[k].push(c);
-    heights[k] += sizes[i] + gap;
-  });
-  dealt.forEach((cards, k) => k && cols[k].append(...cards));
+  let next = 0;
+  // Measure a batch in one layout pass (all in the first column, as wide as the others), then deal
+  // the cards out by running height. Reading a column's height after each card forced a fresh
+  // layout per card: seconds on a phone with a few hundred notes.
+  const deal = (count) => {
+    const cards = [];
+    for (const note of wrap._notes.slice(next, next + count)) {
+      wrap._cards[next] ??= card(note);
+      cards.push(wrap._cards[next++]);
+    }
+    cols[0].append(...cards);
+    const sizes = cards.map((c) => c.offsetHeight);
+    const dealt = cols.map(() => []);
+    cards.forEach((c, i) => {
+      const k = heights.indexOf(Math.min(...heights));
+      dealt[k].push(c);
+      heights[k] += sizes[i] + gap;
+    });
+    dealt.forEach((cs, k) => k && cols[k].append(...cs));
+  };
+  const more = () => {
+    if (wrap._job !== job || !wrap.isConnected) return;
+    deal(BATCH_CARDS);
+    if (next < wrap._notes.length) setTimeout(more, 0);
+  };
+  deal(FIRST_CARDS);
+  if (next < wrap._notes.length) setTimeout(more, 0);
 }
 let resizeTimer;
 window.addEventListener("resize", () => {
@@ -1202,8 +1225,8 @@ function wire() {
 
 async function main() {
   wire();
-  await store.init();
-  render();
+  await store.init(); // draws the notes it loads (its "notes" event); drawing here too drew them twice
+  if (!store.notes.size) render();
   auth.syncExpiry().then((changed) => { if (changed) render(); });
   await syncNow();
   if ("serviceWorker" in navigator && location.protocol === "https:") {
