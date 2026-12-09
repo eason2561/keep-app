@@ -41,6 +41,7 @@ let remote = new Map(); // path -> {sha, text}   (what GitHub had last time we l
 let outbox = new Map(); // path -> outbox record
 export const notes = new Map(); // id -> note (what the app shows)
 export const status = { loaded: false, syncing: false, error: null, lastSync: null };
+let notesOid = null; // the notes folder's tree id when `remote` was last downloaded
 
 const listeners = new Set();
 export const subscribe = (fn) => (listeners.add(fn), () => listeners.delete(fn));
@@ -50,6 +51,7 @@ function saveCache() {
   try {
     localStorage.setItem(CACHE_KEY, JSON.stringify({
       lastSync: status.lastSync,
+      notesOid,
       files: [...remote].map(([path, f]) => ({ path, sha: f.sha, text: f.text })),
     }));
   } catch {}
@@ -77,6 +79,7 @@ export async function init() {
     if (c) {
       remote = new Map(c.files.map((f) => [f.path, { sha: f.sha, text: f.text }]));
       status.lastSync = c.lastSync;
+      notesOid = c.notesOid || null;
     }
   } catch {}
   try {
@@ -91,11 +94,21 @@ export async function refresh() {
   status.syncing = true;
   emit("status");
   try {
-    const files = await gh.loadFolder("notes");
-    remote = new Map(files.filter((f) => f.path.endsWith(".md") && f.text != null).map((f) => [f.path, { sha: f.sha, text: f.text }]));
+    // A small query first: if the notes folder hasn't changed, there is nothing to download or redraw.
+    const oid = await gh.folderOid("notes");
     status.lastSync = new Date().toISOString();
     status.error = null;
+    if (oid && oid === notesOid && remote.size) {
+      saveCache();
+      return;
+    }
+    const files = await gh.loadFolder("notes");
+    const next = new Map(files.filter((f) => f.path.endsWith(".md") && f.text != null).map((f) => [f.path, { sha: f.sha, text: f.text }]));
+    const same = next.size === remote.size && [...next].every(([p, f]) => remote.get(p)?.sha === f.sha);
+    remote = next;
+    notesOid = oid;
     saveCache();
+    if (same) return;
     rebuild();
     emit("notes");
   } catch (e) {
@@ -255,8 +268,8 @@ export function flush() {
     let sent = 0;
     status.syncing = true;
     emit("status");
+    const recs = [...outbox.values()].filter((r) => !r.error).sort((a, b) => a.at - b.at);
     try {
-      const recs = [...outbox.values()].filter((r) => !r.error).sort((a, b) => a.at - b.at);
       for (const rec of recs) {
         try {
           const sha = await pushOne(rec);
@@ -285,8 +298,11 @@ export function flush() {
       }
     } finally {
       status.syncing = false;
-      rebuild();
-      emit("notes");
+      // Redraw only if there was something to send: a sync with an empty outbox changes nothing.
+      if (recs.length) {
+        rebuild();
+        emit("notes");
+      }
       emit("status");
     }
     return sent;

@@ -128,6 +128,17 @@ export async function loadFolder(folder) {
   return out;
 }
 
+// The id of a folder's tree on the branch: it changes whenever any file in the folder does.
+export async function folderOid(folder) {
+  const s = loadSettings();
+  const query = `query($owner:String!,$name:String!,$expr:String!){repository(owner:$owner,name:$name){object(expression:$expr){oid}}}`;
+  const j = await request(`${API}/graphql`, {
+    method: "POST",
+    body: { query, variables: { owner: s.owner, name: s.repo, expr: `${s.branch || "HEAD"}:${folder}` } },
+  });
+  return j.data?.repository?.object?.oid || null;
+}
+
 export async function getText(path) {
   const j = await request(contentUrl(path));
   return { text: base64ToText(j.content), sha: j.sha };

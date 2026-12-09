@@ -9,7 +9,7 @@ import {
   shareSections, sharePlain, shareHtml, mailtoUrl,
 } from "./notes.js";
 
-export const APP_VERSION = "keep-v11"; // keep in step with VERSION in sw.js
+export const APP_VERSION = "keep-v12"; // keep in step with VERSION in sw.js
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -486,10 +486,20 @@ function layoutMasonry(wrap) {
   wrap._n = n;
   wrap.innerHTML = "";
   const cols = Array.from({ length: n }, () => wrap.appendChild(h(`<div class="col"></div>`)));
-  for (const c of wrap._cards) {
-    const shortest = cols.reduce((a, b) => (b.offsetHeight < a.offsetHeight ? b : a));
-    shortest.append(c);
-  }
+  // Measure every card in one layout pass (all in the first column, which is as wide as the
+  // others), then deal them out by running height. Reading a column's height after each card
+  // forced a fresh layout per card: seconds on a phone with a few hundred notes.
+  cols[0].append(...wrap._cards);
+  const gap = parseFloat(getComputedStyle(cols[0]).rowGap) || 0;
+  const sizes = wrap._cards.map((c) => c.offsetHeight);
+  const heights = cols.map(() => 0);
+  const dealt = cols.map(() => []);
+  wrap._cards.forEach((c, i) => {
+    const k = heights.indexOf(Math.min(...heights));
+    dealt[k].push(c);
+    heights[k] += sizes[i] + gap;
+  });
+  dealt.forEach((cards, k) => k && cols[k].append(...cards));
 }
 let resizeTimer;
 window.addEventListener("resize", () => {
