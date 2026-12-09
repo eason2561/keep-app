@@ -9,7 +9,7 @@ import {
   shareSections, sharePlain, shareHtml, mailtoUrl,
 } from "./notes.js";
 
-export const APP_VERSION = "keep-v15"; // keep in step with VERSION in sw.js
+export const APP_VERSION = "keep-v16"; // keep in step with VERSION in sw.js
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];

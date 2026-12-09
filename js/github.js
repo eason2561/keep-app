@@ -139,6 +139,46 @@ export async function folderOid(folder) {
   return j.data?.repository?.object?.oid || null;
 }
 
+// A folder's files without their text: [{path, sha}] for each file, and the folder's tree id.
+export async function listFolder(folder) {
+  const s = loadSettings();
+  const query = `query($owner:String!,$name:String!,$expr:String!){repository(owner:$owner,name:$name){
+    object(expression:$expr){... on Tree{oid entries{path oid type}}}}}`;
+  const j = await request(`${API}/graphql`, {
+    method: "POST",
+    body: { query, variables: { owner: s.owner, name: s.repo, expr: `${s.branch || "HEAD"}:${folder}` } },
+  });
+  if (j.errors?.length) throw new GitHubError(j.errors[0].type === "NOT_FOUND" ? 404 : 400, j.errors[0].message);
+  const tree = j.data?.repository?.object;
+  return {
+    oid: tree?.oid || null,
+    files: (tree?.entries || []).filter((e) => e.type === "blob").map((e) => ({ path: e.path, sha: e.oid })),
+  };
+}
+
+// The text of the given files, [{path, sha}], fetched by blob id in batches of 100.
+// Returns [{path, sha, text}] (text null for binary files).
+export async function loadBlobs(files) {
+  const s = loadSettings();
+  const out = [];
+  for (let i = 0; i < files.length; i += 100) {
+    const batch = files.slice(i, i + 100).filter((f) => /^[0-9a-f]{40}$/.test(f.sha));
+    if (!batch.length) continue;
+    const fields = batch.map((f, k) => `b${k}:object(oid:"${f.sha}"){... on Blob{text isTruncated isBinary}}`).join(" ");
+    const query = `query($owner:String!,$name:String!){repository(owner:$owner,name:$name){${fields}}}`;
+    const j = await request(`${API}/graphql`, { method: "POST", body: { query, variables: { owner: s.owner, name: s.repo } } });
+    if (j.errors?.length) throw new GitHubError(400, j.errors[0].message);
+    for (const [k, f] of batch.entries()) {
+      const blob = j.data?.repository?.[`b${k}`];
+      if (!blob) throw new GitHubError(404, `${f.path} is missing on GitHub`);
+      let text = blob.isBinary ? null : blob.text;
+      if (text != null && blob.isTruncated) text = (await getText(f.path)).text;
+      out.push({ path: f.path, sha: f.sha, text });
+    }
+  }
+  return out;
+}
+
 export async function getText(path) {
   const j = await request(contentUrl(path));
   return { text: base64ToText(j.content), sha: j.sha };
