@@ -9,7 +9,7 @@ import {
   shareSections, sharePlain, shareHtml, mailtoUrl,
 } from "./notes.js";
 
-export const APP_VERSION = "keep-v12"; // keep in step with VERSION in sw.js
+export const APP_VERSION = "keep-v13"; // keep in step with VERSION in sw.js
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -46,7 +46,7 @@ const URL_RE = /\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/g;
 
 // [[Title]] → a link that opens that note in the app, shown with the note's current title.
 function noteLink(ref, cls = "") {
-  const n = findLinked(store.notes.values(), ref);
+  const n = findLinked(store.notes.values(), ref); // before complete(), a link to an archived note shows as missing; "more" redraws it
   return n
     ? `<a class="note-link ${cls}" href="#/note/${esc(n.id)}" data-note="${esc(n.id)}">${esc(n.title || ref)}</a>`
     : `<span class="note-link missing ${cls}" title="No note called &quot;${esc(ref)}&quot;">${esc(ref)}</span>`;
@@ -375,6 +375,7 @@ function render() {
 // first sync the note may not be on this device yet, so wait for it.
 function openNoteLinkUrl(view, id) {
   renderNotes(view, { kind: "notes" });
+  store.complete();
   const n = store.notes.get(id);
   if (!n && !lastRefresh) return;
   history.replaceState(history.state, "", "#/");
@@ -384,6 +385,7 @@ function openNoteLinkUrl(view, id) {
 
 async function openLinked(id) {
   if (ed?.note.id === id) return;
+  store.complete();
   const replaceHistory = Boolean(ed);
   if (ed) await closeEditor({ fromHistory: true }); // reuse the open editor's history entry
   const n = store.notes.get(id);
@@ -401,6 +403,7 @@ function renderWelcome(view) {
 
 function renderNotes(view, r) {
   const q = ui.query.trim();
+  if (q || r.kind !== "notes") store.complete(); // only the main screen can do without archived and trashed notes
   let list = [...store.notes.values()];
   let emptyText;
   if (q) {
@@ -559,6 +562,7 @@ function card(note) {
 }
 
 async function emptyTrash() {
+  store.complete();
   const list = [...store.notes.values()].filter((n) => n.trashed);
   if (!list.length || !confirm(`Delete ${list.length} note${list.length > 1 ? "s" : ""} in Trash forever?`)) return;
   for (const n of list) await store.deleteForever(n);
@@ -578,7 +582,7 @@ function editLabels() {
       <input type="text" value="${esc(l)}" maxlength="50" aria-label="Label name">
       </div>`).join("") || `<p class="muted">No labels yet.</p>`;
   };
-  const affected = (l) => [...store.notes.values()].filter((n) => n.labels.includes(l));
+  const affected = (l) => (store.complete(), [...store.notes.values()].filter((n) => n.labels.includes(l)));
   listEl.addEventListener("click", async (e) => {
     const row = e.target.closest(".el-row");
     if (!row || !e.target.closest("[data-del]")) return;
@@ -1002,6 +1006,7 @@ function findPrev(i, checked) {
 
 // ---------- settings ----------
 function renderSettings(view) {
+  store.complete();
   const s = gh.loadSettings();
   const pend = store.pending();
   view.className = "settings";
@@ -1095,6 +1100,13 @@ async function syncNow(loud = false) {
 
 store.subscribe((what) => {
   if (what === "status") return renderSyncButton();
+  if (what === "more") {
+    // Archived and trashed notes have just been added: the main screen doesn't show them, so only
+    // the labels in the menu, and a [[link]] to one of them, need redrawing.
+    if (route().kind === "notes" && !ui.query.trim() && !document.querySelector("#view .note-link.missing")) return renderNav();
+    if (route().kind === "settings" && document.activeElement?.closest("#settings-form")) return renderNav();
+    return render();
+  }
   if (what?.conflict) return toast(what.conflict.endsWith(".") ? what.conflict : `Changed elsewhere too: your version was saved as "${what.conflict}".`);
   if (what === "notes") {
     // Don't redraw underneath an open note or settings form being typed in.

@@ -37,6 +37,12 @@ export function newId(date = new Date()) {
 }
 
 export const pathFor = (id) => `notes/${id}.md`;
+// A quick look at the front matter, without parsing it: does this note say it is archived or in
+// the trash? Used to put those notes off until the main screen is drawn. A note it misses is only
+// parsed early; one it wrongly flags is caught when parsed (store.complete()).
+const BACKGROUND = /^---\n(?:(?!---)[^\n]*\n)*?(?:archived:[ \t]*true[ \t]*(?:#[^\n]*)?|trashed:[ \t]*[0-9][^\n]*)\n/;
+export const isBackground = (text) => BACKGROUND.test(text.replace(/\r\n/g, "\n"));
+
 export const idFromPath = (path) => path.replace(/^notes\//, "").replace(/\.md$/, "");
 
 function str(v) {

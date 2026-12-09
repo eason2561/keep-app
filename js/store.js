@@ -5,7 +5,7 @@
 // it), GitHub's version is kept and yours is saved next to it as a "conflict copy".
 
 import * as gh from "./github.js";
-import { parseNote, serializeNote, pathFor, newId, nowIso } from "./notes.js";
+import { parseNote, serializeNote, pathFor, newId, nowIso, idFromPath, isBackground } from "./notes.js";
 
 const CACHE_KEY = "keep:cache";
 const DB = "keep";
@@ -57,8 +57,21 @@ function saveCache() {
   } catch {}
 }
 
+// Archived and trashed notes (most of the files) aren't on the main screen, so they are parsed
+// after it is drawn: rebuild() parses the rest, and complete() (soon after, or at once when a view
+// needs every note) adds them and reports "more".
+let deferred = [];
+
+function addNote(path, text, ob) {
+  const note = parseNote(text, path);
+  note.pending = Boolean(ob);
+  note.syncError = ob?.error || null;
+  notes.set(note.id, note);
+}
+
 function rebuild() {
   notes.clear();
+  deferred = [];
   const paths = new Set([...remote.keys(), ...outbox.keys()]);
   for (const path of paths) {
     if (!/^notes\/[^/]+\.md$/.test(path)) continue;
@@ -66,11 +79,24 @@ function rebuild() {
     if (ob?.kind === "delete") continue;
     const text = ob?.kind === "text" ? ob.text : remote.get(path)?.text;
     if (text == null) continue;
-    const note = parseNote(text, path);
-    note.pending = Boolean(ob);
-    note.syncError = ob?.error || null;
-    notes.set(note.id, note);
+    if (isBackground(text)) deferred.push([path, text, ob]);
+    else addNote(path, text, ob);
   }
+  if (deferred.length) setTimeout(() => { const r = complete(); if (r) emit(r === "main" ? "notes" : "more"); }, 0);
+}
+
+// Parse the notes rebuild() left for later: false if there were none, "main" if one turned out
+// to belong on the main screen after all (the quick test was wrong), else true.
+export function complete() {
+  if (!deferred.length) return false;
+  let main = false;
+  for (const [path, text, ob] of deferred) {
+    addNote(path, text, ob);
+    const n = notes.get(idFromPath(path));
+    if (n && !n.archived && !n.trashed) main = true;
+  }
+  deferred = [];
+  return main ? "main" : true;
 }
 
 export async function init() {
