@@ -174,3 +174,76 @@ export function findLinked(notes, ref) {
 }
 
 export const nowIso = () => new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
+
+// ---------- sending a copy (email, Google Doc, share sheet) ----------
+// Top-level checklist items that have sub-items: the "sections" a copy can leave out.
+export function shareSections(note) {
+  if (note.type !== "checklist") return [];
+  return note.items
+    .map((it, i) => ({ i, text: it.text, kids: note.items[i + 1]?.indent === 1 && it.indent === 0 }))
+    .filter((s) => s.kids)
+    .map(({ i, text }) => ({ i, text }));
+}
+
+// Items to send: checked ones dropped when asked, and a dropped top-level item takes its sub-items with it.
+export function shareItems(note, { skipChecked = true, omit = [] } = {}) {
+  const out = [];
+  let parentDropped = false;
+  note.items.forEach((it, i) => {
+    const drop = (skipChecked && it.checked) || omit.includes(i);
+    if (it.indent === 0) parentDropped = drop;
+    else if (parentDropped) return;
+    if (!drop && it.text.trim()) out.push(it);
+  });
+  return out;
+}
+
+const plainLinks = (s) => String(s ?? "").replace(NOTE_LINK_RE, (_, ref) => ref.trim());
+
+export function sharePlain(note, opts = {}) {
+  const title = plainLinks(note.title).trim();
+  const body = note.type === "checklist"
+    ? shareItems(note, opts).map((it) => `${it.indent ? "    " : ""}- ${plainLinks(it.text)}`).join("\n")
+    : plainLinks(note.body).trim();
+  return { title, text: body };
+}
+
+const escHtml = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+const SHARE_URL_RE = /\bhttps?:\/\/[^\s<]+[^\s<.,;:!?)\]'"]/g;
+const htmlLine = (s) => escHtml(plainLinks(s)).replace(SHARE_URL_RE, (u) => `<a href="${u}">${u}</a>`);
+
+// Rich copy for pasting into a Google Doc: a heading, then bullets (nested for sub-items) or paragraphs.
+export function shareHtml(note, opts = {}) {
+  const parts = [];
+  const title = plainLinks(note.title).trim();
+  if (title) parts.push(`<h1>${escHtml(title)}</h1>`);
+  if (note.type === "checklist") {
+    let html = "<ul>";
+    let open = false; // inside a nested <ul>
+    let started = false;
+    for (const it of shareItems(note, opts)) {
+      if (it.indent && started) {
+        if (!open) { html += "<ul>"; open = true; }
+        html += `<li>${htmlLine(it.text)}</li>`;
+        continue;
+      }
+      if (open) { html += "</ul>"; open = false; }
+      if (started) html += "</li>";
+      html += `<li>${htmlLine(it.text)}`;
+      started = true;
+    }
+    if (open) html += "</ul>";
+    if (started) html += "</li>";
+    parts.push(`${html}</ul>`);
+  } else {
+    for (const para of plainLinks(note.body).trim().split(/\n{2,}/).filter(Boolean)) {
+      parts.push(`<p>${para.split("\n").map(htmlLine).join("<br>")}</p>`);
+    }
+  }
+  return parts.join("\n");
+}
+
+export function mailtoUrl(to, { title, text }) {
+  const q = `subject=${encodeURIComponent(title || "Note")}&body=${encodeURIComponent(text)}`;
+  return `mailto:${encodeURIComponent(to.trim()).replace(/%40/g, "@")}?${q}`;
+}

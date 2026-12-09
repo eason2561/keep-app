@@ -6,9 +6,10 @@ import * as store from "./store.js";
 import { icon } from "./icons.js";
 import {
   blankNote, isEmpty, toChecklist, toText, matches, nowIso, newId, pathFor, NOTE_LINK_RE, noteRefs, findLinked,
+  shareSections, sharePlain, shareHtml, mailtoUrl,
 } from "./notes.js";
 
-export const APP_VERSION = "keep-v10"; // keep in step with VERSION in sw.js
+export const APP_VERSION = "keep-v11"; // keep in step with VERSION in sw.js
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -232,6 +233,70 @@ async function copyLink(note) {
   }
 }
 
+// Send a copy: by email (mailto opens the phone's mail app), into a new Google Doc (rich copy to the
+// clipboard, then docs.new opens for pasting), or to any app through the share sheet. The app itself
+// still talks only to GitHub; the copy leaves through those apps.
+function shareDialog(note) {
+  const sections = shareSections(note);
+  const hasChecked = note.type === "checklist" && note.items.some((i) => i.checked);
+  const dlg = h(`<dialog class="labels-dialog share-dialog"><form method="dialog">
+    <h3>Send a copy</h3>
+    ${hasChecked ? `<label class="sd-check"><input type="checkbox" data-skip checked> Leave out checked items</label>` : ""}
+    ${sections.length ? `<p class="hint muted">Include:</p><div class="sd-sections">${sections.map((s) =>
+      `<label class="sd-check"><input type="checkbox" data-sec="${s.i}" checked> ${esc(s.text)}</label>`).join("")}</div>` : ""}
+    <label class="sd-to">Email to (optional)<input type="email" data-to autocomplete="email" value="${esc(pref("shareTo", ""))}" placeholder="name@example.com"></label>
+    <div class="btn-row sd-actions">
+      <button type="button" class="btn primary" data-go="email">Email</button>
+      <button type="button" class="btn" data-go="doc">Google Doc</button>
+      ${navigator.share ? `<button type="button" class="btn" data-go="share">Other apps</button>` : ""}
+    </div>
+    <p class="hint muted">Google Doc copies the note, then opens a new doc: tap and hold in it, then Paste.</p>
+    <div class="right"><button class="btn text" value="close">Cancel</button></div></form></dialog>`);
+  const opts = () => ({
+    skipChecked: Boolean($("[data-skip]", dlg)?.checked),
+    omit: $$("[data-sec]", dlg).filter((c) => !c.checked).map((c) => +c.dataset.sec),
+  });
+  dlg.addEventListener("click", async (e) => {
+    const go = e.target.closest("[data-go]")?.dataset.go;
+    if (!go) return;
+    const o = opts();
+    const plain = sharePlain(note, o);
+    const textCopy = [plain.title, plain.text].filter(Boolean).join("\n\n");
+    if (go === "email") {
+      const to = $("[data-to]", dlg).value.trim();
+      setPref("shareTo", to);
+      const a = document.createElement("a");
+      a.href = mailtoUrl(to, plain);
+      a.click();
+    } else if (go === "doc") {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({
+          "text/html": new Blob([shareHtml(note, o)], { type: "text/html" }),
+          "text/plain": new Blob([textCopy], { type: "text/plain" }),
+        })]);
+      } catch {
+        try {
+          await navigator.clipboard.writeText(textCopy);
+        } catch {
+          return toast("Couldn't copy the note");
+        }
+      }
+      window.open("https://docs.new", "_blank", "noopener");
+      toast("Copied: paste it into the new doc");
+    } else if (go === "share") {
+      try {
+        await navigator.share({ title: plain.title, text: textCopy });
+      } catch {
+        return; // cancelled
+      }
+    }
+    dlg.close();
+  });
+  dlg.addEventListener("close", () => dlg.remove());
+  document.body.append(dlg);
+  dlg.showModal();
+}
+
 function noteMenuItems(note, after = () => {}) {
   if (note.trashed) {
     return [
@@ -243,6 +308,7 @@ function noteMenuItems(note, after = () => {}) {
     { label: "Delete note", run: async () => { await trash(note); after(true); } },
     { label: "Make a copy", run: () => copyNote(note) },
     { label: "Copy link", run: () => copyLink(note) },
+    { label: "Send a copy", run: () => shareDialog(note) },
     {
       label: note.type === "checklist" ? "Hide checkboxes" : "Show checkboxes",
       run: async () => { await update(note, note.type === "checklist" ? toText(note) : toChecklist(note)); after(); },
@@ -733,6 +799,7 @@ function editorMenuItems() {
       },
     },
     { label: "Copy link", run: () => copyLink(note) },
+    { label: "Send a copy", run: () => shareDialog(structuredClone(note)) },
     {
       label: note.type === "checklist" ? "Hide checkboxes" : "Show checkboxes",
       run: () => {

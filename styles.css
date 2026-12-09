@@ -391,3 +391,15 @@ main.settings { max-width: 640px; margin-right: auto; }
   #toast { left: 8px; right: 8px; bottom: 16px; min-width: 0; max-width: none; }
   .row2 { grid-template-columns: 1fr; gap: 0; }
 }
+
+/* ---------- send a copy ---------- */
+.share-dialog .sd-check { display: flex; align-items: center; gap: 8px; padding: 6px 0; font-size: 16px; }
+.share-dialog .sd-check input { width: 20px; height: 20px; }
+.share-dialog .sd-sections { display: grid; grid-template-columns: 1fr 1fr; column-gap: 12px; }
+.share-dialog .sd-to { display: block; margin: 12px 0 4px; color: var(--muted); font-size: 15px; }
+.share-dialog .sd-to input {
+  display: block; width: 100%; margin-top: 4px; box-sizing: border-box;
+  border: 1px solid var(--border); border-radius: 6px; background: var(--surface); color: var(--text); padding: 8px 10px; font-size: 17px;
+}
+.share-dialog .sd-actions { margin: 12px 0 4px; }
+.share-dialog .hint { margin: 8px 0 4px; font-size: 14px; }
