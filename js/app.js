@@ -9,7 +9,7 @@ import {
   shareSections, sharePlain, shareHtml, mailtoUrl,
 } from "./notes.js";
 
-export const APP_VERSION = "keep-v14"; // keep in step with VERSION in sw.js
+export const APP_VERSION = "keep-v15"; // keep in step with VERSION in sw.js
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -537,29 +537,50 @@ function checklistPreview(note) {
   const open = note.items.filter((i) => !i.checked);
   const done = note.items.length - open.length;
   const shown = open.slice(0, 10);
-  return `<ul class="card-list">${shown.map((i) => `<li class="${i.indent ? "indent" : ""}">${icon("boxEmpty")}<span>${linkify(i.text)}</span></li>`).join("")}</ul>`
+  return `<ul class="card-list">${shown.map((i) => `<li class="${i.indent ? "indent" : ""}"><span class="box" aria-hidden="true"></span><span>${linkify(i.text)}</span></li>`).join("")}</ul>`
     + (open.length > shown.length ? `<div class="card-more">…</div>` : "")
     + (done ? `<div class="card-more">+ ${done} checked item${done > 1 ? "s" : ""}</div>` : "");
 }
 
-function card(note) {
+const pinButton = (note) =>
+  `<button type="button" class="pin icon-btn${note.pinned ? " on" : ""}" title="${note.pinned ? "Unpin" : "Pin"} note" aria-label="${note.pinned ? "Unpin" : "Pin"} note">${icon(note.pinned ? "pinned" : "pin")}</button>`;
+
+function cardTools(note) {
   const t = note.trashed;
-  const el = h(`<article class="card c-default" tabindex="0" data-id="${esc(note.id)}">
-    ${note.images.length ? `<div class="card-imgs n${Math.min(note.images.length, 3)}">${note.images.slice(0, 3).map((p) => `<img alt="" data-src="${esc(p)}">`).join("")}</div>` : ""}
-    ${t ? "" : `<button type="button" class="pin icon-btn${note.pinned ? " on" : ""}" title="${note.pinned ? "Unpin" : "Pin"} note" aria-label="${note.pinned ? "Unpin" : "Pin"} note">${icon(note.pinned ? "pinned" : "pin")}</button>`}
-    ${note.title ? `<h4 class="card-title">${esc(note.title)}</h4>` : ""}
-    ${note.type === "checklist" ? checklistPreview(note) : note.body ? `<div class="card-body">${linkify(note.body)}</div>` : ""}
-    ${isEmpty(note) ? `<div class="card-body muted">Empty note</div>` : ""}
-    ${note.labels.length ? `<div class="chips">${note.labels.map((l) => `<span class="chip">${esc(l)}</span>`).join("")}</div>` : ""}
-    ${note.pending ? `<span class="pending-dot" title="${esc(note.syncError || "Waiting to sync")}"></span>` : ""}
-    <div class="card-tools">
+  return `<div class="card-tools">
       ${t
         ? `<button type="button" class="icon-btn" data-act="deleteForever" title="Delete forever" aria-label="Delete forever">${icon("deleteForever")}</button>
            <button type="button" class="icon-btn" data-act="restore" title="Restore" aria-label="Restore">${icon("restore")}</button>`
         : `<button type="button" class="icon-btn" data-act="label" data-menu title="Labels" aria-label="Labels">${icon("label")}</button>
            <button type="button" class="icon-btn" data-act="archive" title="${note.archived ? "Unarchive" : "Archive"}" aria-label="${note.archived ? "Unarchive" : "Archive"}">${icon(note.archived ? "unarchive" : "archive")}</button>
            <button type="button" class="icon-btn" data-act="more" data-menu title="More" aria-label="More">${icon("more")}</button>`}
-    </div></article>`);
+    </div>`;
+}
+
+function card(note) {
+  const t = note.trashed;
+  const el = h(`<article class="card c-default" tabindex="0" data-id="${esc(note.id)}">
+    ${note.images.length ? `<div class="card-imgs n${Math.min(note.images.length, 3)}">${note.images.slice(0, 3).map((p) => `<img alt="" data-src="${esc(p)}">`).join("")}</div>` : ""}
+    ${!t && note.pinned ? pinButton(note) : ""}
+    ${note.title ? `<h4 class="card-title">${esc(note.title)}</h4>` : ""}
+    ${note.type === "checklist" ? checklistPreview(note) : note.body ? `<div class="card-body">${linkify(note.body)}</div>` : ""}
+    ${isEmpty(note) ? `<div class="card-body muted">Empty note</div>` : ""}
+    ${note.labels.length ? `<div class="chips">${note.labels.map((l) => `<span class="chip">${esc(l)}</span>`).join("")}</div>` : ""}
+    ${note.pending ? `<span class="pending-dot" title="${esc(note.syncError || "Waiting to sync")}"></span>` : ""}
+</article>`);
+  // The pin (when unpinned) and the tool buttons show only on hover or focus, and never on a phone,
+  // so they are built the first time the card is pointed at or focused: a few hundred fewer buttons
+  // and icons to build when the list is drawn.
+  const addTools = () => {
+    if ($(".card-tools", el)) return;
+    if (!t && !note.pinned) {
+      const imgs = $(".card-imgs", el);
+      el.insertBefore(h(pinButton(note)), imgs ? imgs.nextSibling : el.firstChild);
+    }
+    el.append(h(cardTools(note)));
+  };
+  el.addEventListener("pointerenter", addTools);
+  el.addEventListener("focusin", addTools);
   $$("img[data-src]", el).forEach((img) => store.imageUrl(img.dataset.src).then((u) => (img.src = u)).catch(() => img.remove()));
   el.addEventListener("click", async (e) => {
     if (e.target.closest("a")) return;

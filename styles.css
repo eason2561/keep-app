@@ -191,6 +191,8 @@ main {
 .card-list li { display: flex; gap: 8px; align-items: flex-start; padding: 2px 0; }
 .card-list li.indent { padding-left: 24px; }
 .card-list .ic { width: 18px; height: 18px; color: var(--muted); margin-top: 1px; }
+/* The outline checkbox in CSS, sized as the 18px icon draws it (a 13.5px square, 1.5px line): one element instead of an SVG per item. */
+.card-list .box { flex: none; box-sizing: border-box; width: 13.5px; height: 13.5px; margin: 3.25px 2.25px 2.25px; border: 1.5px solid var(--muted); border-radius: 1.5px; }
 .card-more { color: var(--muted); font-size: 16px; padding: 4px 0 0 26px; }
 .card .pin { position: absolute; top: 4px; right: 4px; opacity: 0; }
 .card .pin.on, .card:hover .pin, .card:focus-within .pin { opacity: 1; }
