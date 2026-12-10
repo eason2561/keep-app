@@ -9,7 +9,7 @@ import {
   shareSections, sharePlain, shareHtml, mailtoUrl,
 } from "./notes.js";
 
-export const APP_VERSION = "keep-v16"; // keep in step with VERSION in sw.js
+export const APP_VERSION = "keep-v17"; // keep in step with VERSION in sw.js
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -1248,6 +1248,7 @@ async function main() {
   wire();
   await store.init(); // draws the notes it loads (its "notes" event); drawing here too drew them twice
   if (!store.notes.size) render();
+  store.outboxReady.then((n) => { if (n) store.flushSoon(0); }); // unsent edits found after the first sync started
   auth.syncExpiry().then((changed) => { if (changed) render(); });
   await syncNow();
   if ("serviceWorker" in navigator && location.protocol === "https:") {

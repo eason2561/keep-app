@@ -108,12 +108,23 @@ export async function init() {
       notesOid = c.notesOid || null;
     }
   } catch {}
-  try {
-    outbox = new Map((await obAll()).map((r) => [r.path, r]));
-  } catch {}
+  // Draw the cached notes now. The outbox comes from IndexedDB, which Safari sometimes leaves
+  // hanging on a fresh launch until the page is touched: waiting for it here kept the screen blank
+  // and the sync from starting. Unsent edits are added (and redrawn) whenever it answers.
   rebuild();
   emit("notes");
+  outboxReady = obAll().then((recs) => {
+    for (const r of recs) if (!outbox.has(r.path)) outbox.set(r.path, r); // an edit made meanwhile is newer
+    if (recs.length) {
+      rebuild();
+      emit("notes");
+    }
+    return recs.length;
+  }).catch(() => 0);
 }
+
+// Resolves (to the number of unsent edits found) once the outbox has been read.
+export let outboxReady = Promise.resolve(0);
 
 export async function refresh() {
   if (!gh.isConfigured()) return;
@@ -129,17 +140,17 @@ export async function refresh() {
       return;
     }
     // Something changed: list the folder (paths and ids only) and download just the notes whose
-    // id differs from the copy here. With no copy yet, or most notes changed, fetch all in one call.
-    const list = await gh.listFolder("notes");
-    const wanted = list.files.filter((f) => f.path.endsWith(".md"));
+    // id differs from the copy here. With no copy yet (no list needed), or most notes changed, fetch all in one call.
+    const list = remote.size ? await gh.listFolder("notes") : null;
+    const wanted = list ? list.files.filter((f) => f.path.endsWith(".md")) : [];
     const changed = wanted.filter((f) => remote.get(f.path)?.sha !== f.sha);
-    const fetched = !remote.size || changed.length > 150 ? await gh.loadFolder("notes") : await gh.loadBlobs(changed);
+    const fetched = !list || changed.length > 150 ? await gh.loadFolder("notes") : await gh.loadBlobs(changed);
     const next = new Map();
     for (const f of wanted) if (remote.get(f.path)?.sha === f.sha) next.set(f.path, remote.get(f.path));
     for (const f of fetched) if (f.path.endsWith(".md") && f.text != null) next.set(f.path, { sha: f.sha, text: f.text });
     const same = next.size === remote.size && [...next].every(([p, f]) => remote.get(p)?.sha === f.sha);
     remote = next;
-    notesOid = list.oid || oid;
+    notesOid = list?.oid || oid;
     saveCache();
     if (same) return;
     rebuild();
