@@ -9,7 +9,7 @@ import {
   shareSections, sharePlain, shareHtml, mailtoUrl,
 } from "./notes.js";
 
-export const APP_VERSION = "keep-v17"; // keep in step with VERSION in sw.js
+export const APP_VERSION = "keep-v18"; // keep in step with VERSION in sw.js
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -357,6 +357,17 @@ function renderSyncButton() {
 }
 
 function render() {
+  try {
+    draw();
+  } catch (e) {
+    // A failed draw used to leave the screen half drawn and stop the startup sync; say so instead.
+    console.error(e);
+    toast(`Couldn't draw the notes (${e.message}). Tap refresh.`);
+  }
+  checkDrawnSoon();
+}
+
+function draw() {
   if (menuEl && !menuEl.closest("dialog")) closeMenu();
   renderNav();
   renderSyncButton();
@@ -401,9 +412,8 @@ function renderWelcome(view) {
     <p><a class="btn primary" href="#/settings">Connect your repository</a></p></section>`;
 }
 
-function renderNotes(view, r) {
-  const q = ui.query.trim();
-  if (q || r.kind !== "notes") store.complete(); // only the main screen can do without archived and trashed notes
+// The notes a list screen shows, newest edit first.
+function notesFor(r, q) {
   let list = [...store.notes.values()];
   let emptyText;
   if (q) {
@@ -422,7 +432,15 @@ function renderNotes(view, r) {
     list = list.filter((n) => !n.archived && !n.trashed);
     emptyText = "Notes you add appear here";
   }
-  list.sort(byEdited);
+  return { list: list.sort(byEdited), emptyText };
+}
+
+function renderNotes(view, r) {
+  const q = ui.query.trim();
+  if (q || r.kind !== "notes") store.complete(); // only the main screen can do without archived and trashed notes
+  const { list, emptyText } = notesFor(r, q);
+  view.onclick = null; // Settings' handler
+  view._shown = list.map((n) => n.id).join(" ");
 
   view.innerHTML = "";
   view.className = `layout-${ui.layout}`;
@@ -446,6 +464,30 @@ function renderNotes(view, r) {
   }
   if (others.length) view.append(masonry(others));
   $$(".masonry", view).forEach(layoutMasonry);
+}
+
+// Now and then (seen on a computer) the notes screen came up with the note box but no notes, until
+// another screen was opened and closed. Whatever the cause, check the screen once each draw has
+// settled, and after each sync, and draw again if it doesn't show the notes it should.
+let checkTimer = null;
+function checkDrawnSoon() {
+  clearTimeout(checkTimer);
+  checkTimer = setTimeout(checkDrawn, 1500);
+}
+function checkDrawn() {
+  const r = route();
+  if (ed || r.kind === "settings" || r.kind === "note" || document.visibilityState !== "visible") return;
+  if (!gh.isConfigured() && !store.notes.size) return;
+  const view = $("#view");
+  const q = ui.query.trim();
+  const { list } = notesFor(r, q);
+  const ids = list.map((n) => n.id).join(" ");
+  const cards = view.querySelectorAll(".card").length;
+  const stale = view._shown !== ids;
+  const missing = list.length && !cards;
+  if (!stale && !missing) return;
+  console.warn("Keep: notes screen out of date, drawing again", { stale, missing, notes: list.length, cards });
+  render();
 }
 
 // The owner's defaults for new notes: pinned, and (unless asked otherwise) a checklist.
@@ -1127,11 +1169,22 @@ function renderSettings(view) {
 
 // ---------- sync ----------
 let lastRefresh = 0;
-async function syncNow(loud = false) {
+let syncing = null;
+// One sync at a time: opening the app, coming back to the tab and the 5-minute timer could start
+// overlapping syncs, each redrawing the screen as it finished.
+function syncNow(loud = false) {
   if (!gh.isConfigured()) {
     if (loud) toast("Add your GitHub token in Settings first.");
-    return;
+    return Promise.resolve();
   }
+  if (syncing) return loud ? syncing.then(() => syncNow(true)) : syncing;
+  syncing = doSync(loud).finally(() => {
+    syncing = null;
+    checkDrawnSoon();
+  });
+  return syncing;
+}
+async function doSync(loud) {
   try {
     await store.flush();
     await store.refresh();
@@ -1237,7 +1290,10 @@ function wire() {
   window.addEventListener("online", () => syncNow());
   document.addEventListener("visibilitychange", () => {
     if (document.visibilityState === "hidden") store.flush().catch(() => {});
-    else if (Date.now() - lastRefresh > 30_000) syncNow();
+    else {
+      checkDrawnSoon();
+      if (Date.now() - lastRefresh > 30_000) syncNow();
+    }
   });
   setInterval(() => {
     if (document.visibilityState === "visible" && !ed) syncNow();

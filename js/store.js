@@ -45,7 +45,14 @@ let notesOid = null; // the notes folder's tree id when `remote` was last downlo
 
 const listeners = new Set();
 export const subscribe = (fn) => (listeners.add(fn), () => listeners.delete(fn));
-const emit = (what) => listeners.forEach((fn) => fn(what));
+// A listener that throws (a failed redraw) must not stop the load or sync that emitted.
+const emit = (what) => listeners.forEach((fn) => {
+  try {
+    fn(what);
+  } catch (e) {
+    console.error(e);
+  }
+});
 
 function saveCache() {
   try {
